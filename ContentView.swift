@@ -5,6 +5,7 @@ struct ContentView: View {
     @State private var showSplash = true
     @StateObject private var gameSession = GameSessionStore()
     @ObservedObject private var adManager = AdManager.shared
+    @AppStorage("aiDifficulty") private var aiDifficultyRaw = AIDifficulty.normal.rawValue
 
     var body: some View {
         ZStack {
@@ -32,7 +33,12 @@ struct ContentView: View {
                 .zIndex(10)
             }
         }
+        .environmentObject(gameSession)
         .animation(.easeInOut(duration: 0.4), value: showSplash)
+    }
+
+    private var selectedDifficulty: AIDifficulty {
+        AIDifficulty(rawValue: aiDifficultyRaw) ?? .normal
     }
 
     @ViewBuilder
@@ -45,7 +51,10 @@ struct ContentView: View {
         case .howToPlay:
             HowToPlayView(navigationPath: $navigationPath)
         case .gameplay(let mode):
-            let vm = gameSession.viewModel(for: mode)
+            let vm = gameSession.viewModel(
+                for: mode,
+                difficulty: mode == .vsAI ? selectedDifficulty : .normal
+            )
             GameplayView(navigationPath: $navigationPath, mode: mode, viewModel: vm)
                 .environmentObject(vm)
         case .skillSelection:
@@ -56,8 +65,13 @@ struct ContentView: View {
             let vm = gameSession.activeViewModel
             SkillTargetSelectionView(navigationPath: $navigationPath, skillName: skill)
                 .environmentObject(vm)
-        case .result(let won, let score, let bonus):
-            ResultView(navigationPath: $navigationPath, won: won, score: score, bonus: bonus)
+        case .result(let outcome, let score, let bonus):
+            ResultView(
+                navigationPath: $navigationPath,
+                outcome: outcome,
+                score: score,
+                bonus: bonus
+            )
         case .stats:
             StatsView(navigationPath: $navigationPath)
         case .settings:

@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct MAARUBATUApp: App {
+struct MARUBATUApp: App {
     init() {
         AppFont.register()
         _ = PurchaseManager.shared

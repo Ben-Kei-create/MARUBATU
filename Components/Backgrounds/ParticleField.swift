@@ -61,16 +61,6 @@ private struct Particle: View {
                 withAnimation(.easeIn(duration: 0.6).delay(delay)) {
                     opacity = 0.6
                 }
-                Timer.scheduledTimer(withTimeInterval: duration, repeats: true) { _ in
-                    withAnimation(.easeOut(duration: 0.4)) {
-                        opacity = 0
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        withAnimation(.easeIn(duration: 0.6)) {
-                            opacity = 0.6
-                        }
-                    }
-                }
             }
     }
 }
