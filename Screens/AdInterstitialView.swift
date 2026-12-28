@@ -81,9 +81,9 @@ struct AdInterstitialView: View {
                         }
                     }
 
-                    Text("広告")
+                    Text("おしらせ")
                         .font(.app(size: 11, weight: .light))
-                        .foregroundColor(.white.opacity(0.3))
+                        .foregroundColor(.white.opacity(0.45))
                         .tracking(1)
                 }
 

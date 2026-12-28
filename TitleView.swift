@@ -132,12 +132,20 @@ struct TitleView: View {
                         )
 
                         HomeSecondaryButton(
-                            label: "STORE",
-                            icon: "sparkles",
-                            action: { navigationPath.append(.store) },
-                            accessibilityLabel: "ストア"
+                            label: "STATS",
+                            icon: "chart.bar.fill",
+                            action: { navigationPath.append(.stats) },
+                            accessibilityLabel: L.stats
                         )
                     }
+
+                    HomeSecondaryButton(
+                        label: "STORE",
+                        icon: "sparkles",
+                        action: { navigationPath.append(.store) },
+                        accessibilityLabel: "ストア",
+                        width: 248
+                    )
                 }
                 .frame(maxWidth: 286)
                 .padding(.bottom, DesignSystem.spacing.xxl + 10)
@@ -237,6 +245,7 @@ private struct HomeSecondaryButton: View {
     let icon: String
     let action: () -> Void
     let accessibilityLabel: String
+    var width: CGFloat = 118
     @State private var isPressed = false
 
     var body: some View {
@@ -250,7 +259,7 @@ private struct HomeSecondaryButton: View {
                     .tracking(2.2)
             }
             .foregroundColor(DesignSystem.colors.textSecondary)
-            .frame(width: 118, height: 38)
+            .frame(width: width, height: 38)
             .background(
                 Capsule()
                     .fill(DesignSystem.colors.darkBgSecondary.opacity(0.58))

@@ -20,14 +20,18 @@ final class GameSessionStore: ObservableObject {
         currentViewModel ?? viewModel(for: .vsAI)
     }
 
-    func viewModel(for mode: GameMode) -> GameViewModel {
-        if let currentViewModel, currentViewModel.mode == mode {
+    func viewModel(for mode: GameMode, difficulty: AIDifficulty = .normal) -> GameViewModel {
+        if let currentViewModel, currentViewModel.mode == mode, currentViewModel.difficulty == difficulty {
             return currentViewModel
         }
 
-        let viewModel = GameViewModel(mode: mode)
+        let viewModel = GameViewModel(mode: mode, difficulty: difficulty)
         currentViewModel = viewModel
         return viewModel
+    }
+
+    func rematch() {
+        currentViewModel?.resetGame()
     }
 }
 
@@ -36,6 +40,8 @@ final class GameViewModel: ObservableObject {
     @Published var board: [[CellMark]]
     @Published var currentPlayer: CellMark
     @Published var energy: Int
+    @Published var playerEnergy: Int
+    @Published var opponentEnergy: Int
     @Published var playerScore: Int
     @Published var opponentScore: Int
     @Published var totalBonus: Int
@@ -45,7 +51,10 @@ final class GameViewModel: ObservableObject {
     @Published var turnLabel: String
     @Published var isAITurn: Bool
     @Published var resultWon: Bool
+    @Published var resultOutcome: GameOutcome
     @Published var resultScore: Int
+    @Published var lastPlacedIndex: Int?
+    @Published var winningCells: Set<Int>
     @Published var scoringEvent: ScoringEvent?
     @Published var scoringHighlightCells: Set<Int>
     @Published var scoringLineSegments: [[Int]]
@@ -54,6 +63,7 @@ final class GameViewModel: ObservableObject {
     @Published var energyPulseID: Int
 
     let mode: GameMode
+    let difficulty: AIDifficulty
 
     static func rowTarget(_ row: Int) -> Int {
         Target.rowOffset + row
@@ -74,7 +84,7 @@ final class GameViewModel: ObservableObject {
         static let winningScore = 30
         static let freezeDuration = 2
         static let comboBonus = 5
-        static let aiDelay: UInt64 = 600_000_000
+        static let aiDelay: UInt64 = 420_000_000
         static let positionScores = [
             1, 2, 2, 1,
             2, 4, 4, 2,
@@ -151,11 +161,14 @@ final class GameViewModel: ObservableObject {
     private var aiTask: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
 
-    init(mode: GameMode) {
+    init(mode: GameMode, difficulty: AIDifficulty = .normal) {
         self.mode = mode
+        self.difficulty = difficulty
         board = Self.emptyBoard()
         currentPlayer = .x
         energy = 0
+        playerEnergy = 0
+        opponentEnergy = 0
         playerScore = 0
         opponentScore = 0
         totalBonus = 0
@@ -165,7 +178,10 @@ final class GameViewModel: ObservableObject {
         turnLabel = "あなたのターン"
         isAITurn = false
         resultWon = false
+        resultOutcome = .loss
         resultScore = 0
+        lastPlacedIndex = nil
+        winningCells = []
         scoringEvent = nil
         scoringHighlightCells = []
         scoringLineSegments = []
@@ -186,12 +202,12 @@ final class GameViewModel: ObservableObject {
         guard !isGameOver else { return }
         guard !(mode == .vsAI && isAITurn) else { return }
         guard let skill = Skill(rawValue: skillName) else { return }
-        guard energy >= skill.cost else { return }
+        guard currentEnergy >= skill.cost else { return }
 
         let didApply = apply(skill, targetIndex: targetIndex)
         guard didApply else { return }
 
-        energy -= skill.cost
+        spendEnergy(skill.cost)
         refreshScoredLines()
         updateFrozenState()
         checkWinCondition()
@@ -207,7 +223,7 @@ final class GameViewModel: ObservableObject {
         guard !isGameOver else { return false }
         guard !(mode == .vsAI && isAITurn) else { return false }
         guard let skill = Skill(rawValue: skillName) else { return false }
-        return energy >= skill.cost
+        return currentEnergy >= skill.cost
     }
 
     func resetGame() {
@@ -218,6 +234,8 @@ final class GameViewModel: ObservableObject {
         board = Self.emptyBoard()
         currentPlayer = .x
         energy = 0
+        playerEnergy = 0
+        opponentEnergy = 0
         playerScore = 0
         opponentScore = 0
         totalBonus = 0
@@ -227,7 +245,10 @@ final class GameViewModel: ObservableObject {
         turnLabel = "あなたのターン"
         isAITurn = false
         resultWon = false
+        resultOutcome = .loss
         resultScore = 0
+        lastPlacedIndex = nil
+        winningCells = []
         scoredLines = []
         freezeCounters = [:]
         lastPlayer = nil
@@ -250,11 +271,12 @@ final class GameViewModel: ObservableObject {
     private func performMove(at index: Int) {
         setMark(currentPlayer, at: index)
         lastPlayer = currentPlayer
+        lastPlacedIndex = index
 
         let scoring = checkLines()
         addScore(scoring.points + scoring.bonus, to: currentPlayer)
         totalBonus += scoring.bonus
-        energy = min(Constants.maxEnergy, energy + 1)
+        gainEnergy()
         energyPulseID += 1
 
         if scoring.points + scoring.bonus > 0 {
@@ -286,6 +308,15 @@ final class GameViewModel: ObservableObject {
 
     private func switchTurn() {
         currentPlayer = currentPlayer.opponent
+        syncDisplayedEnergy()
+
+        if legalMoves().isEmpty && !frozenCells.isEmpty && !isBoardFull {
+            advanceFrozenTurns()
+            if legalMoves().isEmpty && !isBoardFull {
+                currentPlayer = currentPlayer.opponent
+                syncDisplayedEnergy()
+            }
+        }
 
         if mode == .vsAI && currentPlayer == .o {
             isAITurn = true
@@ -360,10 +391,11 @@ final class GameViewModel: ObservableObject {
         feedbackTask?.cancel()
         feedbackTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_200_000_000)
-            self?.scoringEvent = nil
-            self?.scoringHighlightCells = []
-            self?.scoringLineSegments = []
-            self?.scoringLinePlayer = nil
+            guard let self, !self.isGameOver else { return }
+            self.scoringEvent = nil
+            self.scoringHighlightCells = []
+            self.scoringLineSegments = []
+            self.scoringLinePlayer = nil
         }
     }
 
@@ -379,14 +411,23 @@ final class GameViewModel: ObservableObject {
         guard mode == .vsAI else { return }
         guard currentPlayer == .o, isAITurn, !isGameOver else { return }
 
+        if difficulty == .easy, Double.random(in: 0...1) < 0.45, let casualMove = fallbackMove() {
+            performMove(at: casualMove)
+            return
+        }
+
         if let winningMove = bestScoringMove(for: .o) {
             performMove(at: winningMove)
             return
         }
 
-        if let blockingMove = bestScoringMove(for: .x) {
+        if difficulty != .easy, let blockingMove = bestScoringMove(for: .x) {
             performMove(at: blockingMove)
             return
+        }
+
+        if difficulty == .hard {
+            _ = performAISkillIfHelpful()
         }
 
         if let buildingMove = bestBuildingMove(for: .o) {
@@ -394,7 +435,9 @@ final class GameViewModel: ObservableObject {
             return
         }
 
-        _ = performAISkillIfHelpful()
+        if difficulty != .easy {
+            _ = performAISkillIfHelpful()
+        }
 
         guard let fallbackMove = fallbackMove() else {
             advanceFrozenTurns()
@@ -417,30 +460,44 @@ final class GameViewModel: ObservableObject {
             return
         }
 
-        guard isBoardFull else { return }
+        guard isBoardFull || (legalMoves().isEmpty && frozenCells.isEmpty) else { return }
 
         if playerScore > opponentScore {
-            finishGame(winner: .x)
+            finishGame(outcome: .win)
         } else if opponentScore > playerScore {
-            finishGame(winner: .o)
+            finishGame(outcome: .loss)
         } else {
-            finishGame(winner: lastPlayer == .x ? .o : .x)
+            finishGame(outcome: .draw)
         }
     }
 
     private func finishGame(winner: CellMark) {
+        finishGame(outcome: winner == .x ? .win : .loss)
+    }
+
+    private func finishGame(outcome: GameOutcome) {
         guard !hasRecordedResult else { return }
 
-        let won = winner == .x
-        let winningScore = winner == .x ? playerScore : opponentScore
+        let won = outcome == .win
+        let winningScore = outcome == .loss ? opponentScore : playerScore
         resultWon = won
+        resultOutcome = outcome
         resultScore = winningScore
         isAITurn = false
         isGameOver = true
-        turnLabel = won ? "勝利" : "敗北"
+        winningCells = scoringHighlightCells
+        switch outcome {
+        case .win:
+            turnLabel = mode == .twoPlayer ? "P1の勝利" : "勝利"
+        case .loss:
+            turnLabel = mode == .twoPlayer ? "P2の勝利" : "敗北"
+        case .draw:
+            turnLabel = "引き分け"
+        }
         hasRecordedResult = true
 
-        StatsViewModel().recordResult(won: won, score: winningScore, mode: mode)
+        StatsViewModel().recordResult(outcome: outcome, score: winningScore, mode: mode)
+        AdManager.shared.recordGameEnd()
     }
 
     private func apply(_ skill: Skill, targetIndex: Int) -> Bool {
@@ -500,24 +557,53 @@ final class GameViewModel: ObservableObject {
     }
 
     private func performAISkillIfHelpful() -> Bool {
-        guard energy >= Skill.areaFreeze.cost else { return false }
+        guard opponentEnergy >= Skill.lineBreak.cost else { return false }
 
         let playerLines = findLines(for: .x, on: board)
             .sorted { $0.cells.count > $1.cells.count }
         guard let line = playerLines.first else { return false }
 
-        if let lineBreakTarget = lineBreakTarget(for: line), energy >= Skill.lineBreak.cost {
+        if let lineBreakTarget = lineBreakTarget(for: line), opponentEnergy >= Skill.lineBreak.cost {
             guard applyLineBreak(targetIndex: lineBreakTarget) else { return false }
-            energy -= Skill.lineBreak.cost
+            opponentEnergy -= Skill.lineBreak.cost
+            syncDisplayedEnergy()
             refreshScoredLines()
             return true
         }
 
+        guard opponentEnergy >= Skill.areaFreeze.cost else { return false }
         guard let freezeTarget = bestAreaTarget(covering: line.cells) else { return false }
         guard applyAreaFreeze(targetIndex: freezeTarget) else { return false }
-        energy -= Skill.areaFreeze.cost
+        opponentEnergy -= Skill.areaFreeze.cost
+        syncDisplayedEnergy()
         updateFrozenState()
         return true
+    }
+
+    private var currentEnergy: Int {
+        currentPlayer == .x ? playerEnergy : opponentEnergy
+    }
+
+    private func gainEnergy() {
+        if currentPlayer == .x {
+            playerEnergy = min(Constants.maxEnergy, playerEnergy + 1)
+        } else {
+            opponentEnergy = min(Constants.maxEnergy, opponentEnergy + 1)
+        }
+        syncDisplayedEnergy()
+    }
+
+    private func spendEnergy(_ cost: Int) {
+        if currentPlayer == .x {
+            playerEnergy = max(0, playerEnergy - cost)
+        } else {
+            opponentEnergy = max(0, opponentEnergy - cost)
+        }
+        syncDisplayedEnergy()
+    }
+
+    private func syncDisplayedEnergy() {
+        energy = mode == .twoPlayer ? currentEnergy : playerEnergy
     }
 
     private func lineBreakTarget(for line: BoardLine) -> Int? {

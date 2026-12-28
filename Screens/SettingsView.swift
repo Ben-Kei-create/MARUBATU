@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Binding var navigationPath: [NavigationDestination]
@@ -193,6 +194,18 @@ struct SettingsView: View {
                                 icon: "hand.raised",
                                 label: "プライバシーポリシー",
                                 action: { navigationPath.append(.legal(kind: .privacyPolicy)) }
+                            )
+                            SectionDivider()
+                            SettingsLinkRow(
+                                icon: "safari",
+                                label: "プライバシーポリシー（Web）",
+                                action: { UIApplication.shared.open(AppLinks.privacy) }
+                            )
+                            SectionDivider()
+                            SettingsLinkRow(
+                                icon: "lifepreserver",
+                                label: "サポート",
+                                action: { UIApplication.shared.open(AppLinks.support) }
                             )
                             SectionDivider()
                             SettingsLinkRow(

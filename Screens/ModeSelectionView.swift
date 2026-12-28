@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ModeSelectionView: View {
     @Binding var navigationPath: [NavigationDestination]
+    @AppStorage("aiDifficulty") private var aiDifficultyRaw = AIDifficulty.normal.rawValue
 
     var body: some View {
         ZStack {
@@ -45,6 +46,8 @@ struct ModeSelectionView: View {
                             }
                         )
 
+                        difficultyPicker
+
                         ModeCard(
                             icon: "person.2.fill",
                             title: L.twoPlayerMode,
@@ -58,6 +61,55 @@ struct ModeSelectionView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, DesignSystem.spacing.xl)
                     .padding(.bottom, DesignSystem.spacing.xxl)
+                }
+            }
+        }
+    }
+
+    private var selectedDifficulty: AIDifficulty {
+        AIDifficulty(rawValue: aiDifficultyRaw) ?? .normal
+    }
+
+    private var difficultyPicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("AIの強さ")
+                .font(.app(size: 12, weight: .medium))
+                .foregroundColor(DesignSystem.colors.textSecondary)
+                .tracking(0.6)
+
+            HStack(spacing: 8) {
+                ForEach(AIDifficulty.allCases, id: \.self) { difficulty in
+                    Button(action: {
+                        Haptics.tap()
+                        aiDifficultyRaw = difficulty.rawValue
+                    }) {
+                        VStack(spacing: 4) {
+                            Text(difficulty.title)
+                                .font(.app(size: 13, weight: .medium))
+                            Text(difficulty.subtitle)
+                                .font(.app(size: 9, weight: .light))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                        }
+                        .foregroundColor(
+                            selectedDifficulty == difficulty
+                                ? DesignSystem.colors.onAccent
+                                : DesignSystem.colors.textSecondary
+                        )
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(
+                                    selectedDifficulty == difficulty
+                                        ? DesignSystem.colors.accentBlue
+                                        : DesignSystem.colors.glass
+                                )
+                        )
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    .accessibilityLabel(difficulty.title)
                 }
             }
         }

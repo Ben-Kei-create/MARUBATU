@@ -56,6 +56,8 @@ struct StatsView: View {
                         VStack(spacing: DesignSystem.spacing.md) {
                             StatRow(label: "合計プレイ数", value: "\(stats.totalPlays)")
                             StatRow(label: "勝利数", value: "\(stats.totalWins)", valueColor: DesignSystem.colors.accentBlue)
+                            StatRow(label: "敗北数", value: "\(stats.totalLosses)", valueColor: DesignSystem.colors.accentPurple)
+                            StatRow(label: "引き分け", value: "\(stats.totalDraws)")
                             StatRow(label: "最高スコア", value: "\(stats.bestScore)")
                             StatRow(label: "連勝数", value: "\(stats.winStreak)", valueColor: DesignSystem.colors.accentPurple)
                             StatRow(label: "最大連勝", value: "\(stats.maxWinStreak)", valueColor: DesignSystem.colors.accentPurple)
@@ -77,10 +79,11 @@ struct StatsView: View {
                     }
                     Spacer()
                     Button(action: { navigationPath.append(.settings) }) {
-                        Image(systemName: "person.fill")
+                        Image(systemName: "gearshape.fill")
                             .font(.system(size: 20, weight: .light))
-                            .foregroundColor(DesignSystem.colors.textSecondary.opacity(0.5))
+                            .foregroundColor(DesignSystem.colors.textSecondary)
                     }
+                    .accessibilityLabel("設定")
                 }
                 .padding(DesignSystem.spacing.lg)
             }

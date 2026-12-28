@@ -9,6 +9,8 @@ struct GameplayView: View {
     @StateObject private var vm: GameViewModel
     @State private var energyPulse = false
     @State private var armedSkill: SkillData?
+    @State private var showCelebration = false
+    @State private var skillHint: String?
 
     init(
         navigationPath: Binding<[NavigationDestination]>,
@@ -32,6 +34,11 @@ struct GameplayView: View {
                     )
 
                     Spacer()
+
+                    IconButton(
+                        iconName: "chart.bar.fill",
+                        action: { navigationPath.append(.stats) }
+                    )
 
                     IconButton(
                         iconName: "ellipsis",
@@ -70,19 +77,25 @@ struct GameplayView: View {
 
                 Spacer(minLength: DesignSystem.spacing.xs)
 
-                GameBoard(
-                    marks: vm.board,
-                    selectedIndex: nil,
-                    highlightedIndices: boardHighlightCells,
-                    frozenIndices: vm.frozenCells,
-                    scoringLines: vm.scoringLineSegments,
-                    scoringPlayer: vm.scoringLinePlayer,
-                    scoringAnimationID: vm.scoringPulseID,
-                    cellSize: 70,
-                    spacing: 12,
-                    boardPadding: 0
-                ) { index in
-                    handleBoardTap(at: index)
+                GeometryReader { proxy in
+                    let layout = boardLayout(in: proxy.size)
+                    GameBoard(
+                        marks: vm.board,
+                        selectedIndex: vm.lastPlacedIndex,
+                        highlightedIndices: boardHighlightCells,
+                        frozenIndices: vm.frozenCells,
+                        scoringLines: vm.scoringLineSegments,
+                        scoringPlayer: vm.scoringLinePlayer,
+                        scoringAnimationID: vm.scoringPulseID,
+                        cellSize: layout.cellSize,
+                        spacing: layout.spacing,
+                        boardPadding: 0
+                    ) { index in
+                        handleBoardTap(at: index)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(vm.isAITurn ? 0.92 : 1)
+                    .allowsHitTesting(!vm.isAITurn && !vm.isGameOver)
                 }
 
                 Spacer(minLength: DesignSystem.spacing.xs)
@@ -100,29 +113,40 @@ struct GameplayView: View {
 
                         Spacer()
 
-                        Text("\(vm.energy) / 10")
+                        Text("\(displayedEnergy) / 10")
                             .font(.app(size: 12, weight: .medium))
-                            .foregroundColor(DesignSystem.colors.textPrimary.opacity(0.72))
+                            .foregroundColor(DesignSystem.colors.textPrimary.opacity(0.86))
                             .monospacedDigit()
                     }
 
-                    EnergyBar(current: vm.energy, max: 10)
+                    EnergyBar(current: displayedEnergy, max: 10)
                         .scaleEffect(energyPulse ? 1.045 : 1)
                         .animation(.spring(response: 0.18, dampingFraction: 0.55), value: energyPulse)
 
+                    if let skillHint {
+                        Text(skillHint)
+                            .font(.app(size: 11, weight: .medium))
+                            .foregroundColor(DesignSystem.colors.accentBlue)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if let armedSkill {
+                        Text("\(armedSkill.displayName)の対象を盤面で選んでください")
+                            .font(.app(size: 11, weight: .medium))
+                            .foregroundColor(DesignSystem.colors.accentBlue)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
                     SkillDockView(
-                        energy: vm.energy,
-                        isAITurn: vm.isAITurn,
+                        energy: displayedEnergy,
+                        isAITurn: vm.isAITurn || vm.isGameOver,
                         armedSkill: armedSkill,
                         onSelect: selectSkill
                     )
                 }
-                .frame(width: 292)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 13)
                 .background(
                     RoundedRectangle(cornerRadius: 15)
-                        .fill(DesignSystem.colors.darkBgSecondary.opacity(0.74))
+                        .fill(DesignSystem.colors.darkBgSecondary.opacity(0.86))
                         .overlay(
                             RoundedRectangle(cornerRadius: 15)
                                 .fill(
@@ -154,7 +178,7 @@ struct GameplayView: View {
                         )
                         .shadow(color: DesignSystem.colors.accentBlue.opacity(0.15), radius: 20, y: 8)
                 )
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, DesignSystem.spacing.lg)
                 .padding(.top, DesignSystem.spacing.sm)
                 .padding(.bottom, DesignSystem.spacing.md)
             }
@@ -167,16 +191,23 @@ struct GameplayView: View {
                     .transition(.scale(scale: 0.82).combined(with: .opacity))
                     .zIndex(5)
             }
+
+            if showCelebration {
+                WinCelebrationView(outcome: vm.resultOutcome, mode: mode)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    .zIndex(8)
+            }
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.72), value: vm.scoringEvent?.id)
+        .animation(.spring(response: 0.36, dampingFraction: 0.78), value: showCelebration)
         .onAppear {
-            if vm.isGameOver {
+            if vm.isGameOver, case .gameplay = navigationPath.last {
                 vm.resetGame()
             }
         }
         .onChange(of: vm.isGameOver) { _, isGameOver in
             guard isGameOver else { return }
-            navigateToResultIfNeeded()
+            celebrateThenShowResult()
         }
         .onChange(of: vm.energyPulseID) { _, _ in
             pulseEnergy()
@@ -185,11 +216,39 @@ struct GameplayView: View {
             guard let event = vm.scoringEvent else { return }
             playScoreFeedback(for: event)
         }
+        .onChange(of: vm.lastPlacedIndex) { _, index in
+            guard index != nil else { return }
+            Haptics.place()
+            SoundPlayer.place()
+        }
+    }
+
+    private var displayedEnergy: Int {
+        mode == .twoPlayer ? vm.energy : vm.playerEnergy
+    }
+
+    private func celebrateThenShowResult() {
+        showCelebration = true
+        switch vm.resultOutcome {
+        case .win:
+            Haptics.win()
+            SoundPlayer.win()
+        case .loss:
+            Haptics.lose()
+            SoundPlayer.lose()
+        case .draw:
+            Haptics.draw()
+        }
+
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_150_000_000)
+            navigateToResultIfNeeded()
+        }
     }
 
     private func navigateToResultIfNeeded() {
         let result = NavigationDestination.result(
-            won: vm.resultWon,
+            outcome: vm.resultOutcome,
             score: vm.resultScore,
             bonus: vm.totalBonus
         )
@@ -201,7 +260,14 @@ struct GameplayView: View {
 
     private var turnStatusTitle: String {
         if vm.isGameOver {
-            return vm.resultWon ? "YOU WIN" : "YOU LOSE"
+            switch vm.resultOutcome {
+            case .win:
+                return mode == .twoPlayer ? "P1 WIN" : "YOU WIN"
+            case .loss:
+                return mode == .twoPlayer ? "P2 WIN" : "YOU LOSE"
+            case .draw:
+                return "DRAW"
+            }
         }
 
         if vm.isAITurn {
@@ -221,16 +287,29 @@ struct GameplayView: View {
     }
 
     private var boardHighlightCells: Set<Int> {
-        armedSkill == nil ? vm.scoringHighlightCells : []
+        if !vm.winningCells.isEmpty {
+            return vm.winningCells
+        }
+        return armedSkill == nil ? vm.scoringHighlightCells : []
     }
 
     private func selectSkill(_ skill: SkillData) {
-        guard !vm.isAITurn else { return }
+        guard !vm.isAITurn, !vm.isGameOver else { return }
         guard vm.canActivateSkill(skill.name) else {
+            skillHint = "エネルギーが足りません"
+            Haptics.error()
             pulseEnergy()
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                if skillHint == "エネルギーが足りません" {
+                    skillHint = nil
+                }
+            }
             return
         }
 
+        Haptics.tap()
+        skillHint = nil
         withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
             armedSkill = armedSkill?.name == skill.name ? nil : skill
         }
@@ -238,7 +317,16 @@ struct GameplayView: View {
 
     private func handleBoardTap(at index: Int) {
         if let armedSkill {
+            let before = displayedEnergy
             vm.activateSkill(armedSkill.name, boardIndex: index)
+            if displayedEnergy == before {
+                skillHint = "その対象には使えません"
+                Haptics.error()
+            } else {
+                Haptics.skill()
+                SoundPlayer.score()
+                skillHint = nil
+            }
             withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
                 self.armedSkill = nil
             }
@@ -256,14 +344,18 @@ struct GameplayView: View {
     }
 
     private func playScoreFeedback(for event: ScoringEvent) {
-        #if canImport(UIKit)
-        if event.lineCount >= 2 {
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-        } else {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
-        #endif
+        Haptics.score(combo: event.lineCount >= 2)
+        SoundPlayer.score()
+    }
+
+    private func boardLayout(in size: CGSize) -> (cellSize: CGFloat, spacing: CGFloat) {
+        let spacing: CGFloat = size.width < 360 ? 8 : 12
+        let maxWidth = max(220, size.width - 8)
+        let maxHeight = max(260, size.height - 8)
+        let cellFromWidth = (maxWidth - spacing * 3) / 4
+        let cellFromHeight = (maxHeight - spacing * 4) / 5
+        let cellSize = min(72, max(48, min(cellFromWidth, cellFromHeight)))
+        return (cellSize, spacing)
     }
 }
 
@@ -273,37 +365,31 @@ private struct SkillDockView: View {
     let armedSkill: SkillData?
     let onSelect: (SkillData) -> Void
 
-    private var dockSkills: [SkillData] {
-        skillsAvailable.filter { $0.name == "Line Break" || $0.name == "Area Freeze" }
-    }
-
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(dockSkills) { skill in
-                FooterSkillButton(
-                    icon: iconName(for: skill),
-                    cost: skill.cost,
-                    isAvailable: energy >= skill.cost && !isAITurn,
-                    isArmed: armedSkill?.name == skill.name,
-                    label: skill.displayName,
-                    action: { onSelect(skill) }
-                )
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(skillsAvailable.prefix(2)) { skill in
+                    skillButton(skill)
+                }
             }
-
-            LockedSkillSlot()
+            HStack(spacing: 8) {
+                ForEach(skillsAvailable.suffix(2)) { skill in
+                    skillButton(skill)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    private func iconName(for skill: SkillData) -> String {
-        switch skill.name {
-        case "Line Break":
-            return "sparkles"
-        case "Area Freeze":
-            return "shield"
-        default:
-            return skill.icon
-        }
+    private func skillButton(_ skill: SkillData) -> some View {
+        FooterSkillButton(
+            icon: skill.icon,
+            cost: skill.cost,
+            isAvailable: energy >= skill.cost && !isAITurn,
+            isArmed: armedSkill?.name == skill.name,
+            label: skill.displayName,
+            action: { onSelect(skill) }
+        )
     }
 }
 
@@ -343,41 +429,42 @@ private struct FooterSkillButton: View {
                     )
                     .shadow(color: accent.opacity(isArmed ? 0.42 : 0.12), radius: isArmed ? 18 : 8)
 
-                VStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Image(systemName: icon)
-                        .font(.system(size: 25, weight: .light))
+                        .font(.system(size: 16, weight: .light))
                         .foregroundColor(isAvailable ? accent : DesignSystem.colors.textSecondary.opacity(0.42))
-                        .shadow(color: accent.opacity(isAvailable ? 0.7 : 0), radius: 10)
 
-                    if cost == nil {
-                        Text(label)
-                            .font(.app(size: 10, weight: .light))
-                            .tracking(2.4)
-                            .foregroundColor(DesignSystem.colors.textSecondary.opacity(0.48))
-                    }
+                    Text(label)
+                        .font(.app(size: 11, weight: .medium))
+                        .foregroundColor(isAvailable ? DesignSystem.colors.textPrimary : DesignSystem.colors.textSecondary.opacity(0.55))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if let cost {
                     Text("\(cost)")
-                        .font(.app(size: 14, weight: .medium))
-                        .foregroundColor(isAvailable ? .white : DesignSystem.colors.textSecondary.opacity(0.55))
-                        .frame(width: 31, height: 28)
+                        .font(.app(size: 12, weight: .medium))
+                        .foregroundColor(isAvailable ? DesignSystem.colors.onAccent : DesignSystem.colors.textSecondary.opacity(0.55))
+                        .frame(width: 26, height: 22)
                         .background(
                             UnevenRoundedRectangle(
                                 topLeadingRadius: 0,
-                                bottomLeadingRadius: 13,
+                                bottomLeadingRadius: 10,
                                 bottomTrailingRadius: 0,
                                 topTrailingRadius: 12
                             )
                             .fill(accent.opacity(isAvailable ? 0.55 : 0.16))
                         )
-                        .shadow(color: accent.opacity(isAvailable ? 0.42 : 0), radius: 10)
                 }
             }
-            .frame(width: 78, height: 54)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
             .scaleEffect(isPressed ? 0.97 : 1)
-            .opacity(isAvailable || cost == nil ? 1 : 0.56)
+            .opacity(isAvailable ? 1 : 0.62)
         }
         .buttonStyle(PlainButtonStyle())
         .accessibilityLabel(label)
@@ -387,33 +474,9 @@ private struct FooterSkillButton: View {
     }
 
     private var accent: Color {
-        icon == "shield" ? DesignSystem.colors.accentPurple : DesignSystem.colors.accentBlue
-    }
-}
-
-private struct LockedSkillSlot: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(DesignSystem.colors.darkBgSecondary.opacity(0.64))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(DesignSystem.colors.textSecondary.opacity(0.14), lineWidth: 1)
-                )
-
-            VStack(spacing: 6) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 23, weight: .light))
-                    .foregroundColor(DesignSystem.colors.textSecondary.opacity(0.36))
-
-                Text("LOCKED")
-                    .font(.app(size: 10, weight: .light))
-                    .tracking(2.4)
-                    .foregroundColor(DesignSystem.colors.textSecondary.opacity(0.44))
-            }
-        }
-        .frame(width: 78, height: 54)
-        .accessibilityHidden(true)
+        icon == "snowflake" || icon == "arrow.clockwise"
+            ? DesignSystem.colors.accentPurple
+            : DesignSystem.colors.accentBlue
     }
 }
 
@@ -425,16 +488,16 @@ private struct TurnStatusView: View {
     var body: some View {
         VStack(spacing: 10) {
             Text(title)
-                .font(.app(size: 16, weight: .light))
+                .font(.app(size: 16, weight: .medium))
                 .foregroundColor(DesignSystem.colors.textPrimary)
-                .tracking(4.6)
+                .tracking(3.2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
                 .shadow(color: accent.opacity(0.82), radius: 13)
-                .shadow(color: .white.opacity(0.24), radius: 3)
+                .shadow(color: DesignSystem.colors.textPrimary.opacity(0.18), radius: 3)
 
             Circle()
-                .fill(.white.opacity(0.86))
+                .fill(accent.opacity(0.92))
                 .frame(width: 7, height: 7)
                 .shadow(color: accent.opacity(0.95), radius: pulse ? 16 : 8)
                 .scaleEffect(pulse ? 1.24 : 0.86)
@@ -459,7 +522,7 @@ private struct ScoreBurstView: View {
             Text(event.title)
                 .font(.app(size: event.lineCount >= 2 ? 24 : 18, weight: .thin))
                 .tracking(1.6)
-                .foregroundColor(.white)
+                .foregroundColor(DesignSystem.colors.textPrimary)
                 .shadow(color: accent.opacity(0.9), radius: 16)
 
             HStack(spacing: 8) {
@@ -473,7 +536,7 @@ private struct ScoreBurstView: View {
                     .font(.app(size: 12, weight: .light))
                     .opacity(0.72)
             }
-            .foregroundColor(.white)
+            .foregroundColor(DesignSystem.colors.textPrimary)
             .padding(.vertical, 9)
             .padding(.horizontal, 14)
             .background(
@@ -504,6 +567,80 @@ private struct ScoreBurstView: View {
 
     private var accent: Color {
         event.player == .x ? DesignSystem.colors.accentBlue : DesignSystem.colors.accentPurple
+    }
+}
+
+private struct WinCelebrationView: View {
+    let outcome: GameOutcome
+    let mode: GameMode
+    @State private var burst = false
+
+    var body: some View {
+        ZStack {
+            DesignSystem.colors.darkBg.opacity(0.28)
+                .ignoresSafeArea()
+
+            VStack(spacing: 12) {
+                Text(title)
+                    .font(.app(size: 34, weight: .thin))
+                    .tracking(3)
+                    .foregroundColor(accent)
+                    .shadow(color: accent.opacity(0.7), radius: 18)
+                    .scaleEffect(burst ? 1.04 : 0.86)
+
+                Text(subtitle)
+                    .font(.app(size: 14, weight: .light))
+                    .foregroundColor(DesignSystem.colors.textSecondary)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 22)
+            .background(
+                RoundedRectangle(cornerRadius: 22)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22)
+                            .stroke(accent.opacity(0.45), lineWidth: 1)
+                    )
+            )
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.7)) {
+                burst = true
+            }
+        }
+    }
+
+    private var title: String {
+        switch outcome {
+        case .win:
+            return mode == .twoPlayer ? "P1 WIN" : "NEXUS"
+        case .loss:
+            return mode == .twoPlayer ? "P2 WIN" : "NICE TRY"
+        case .draw:
+            return "DRAW"
+        }
+    }
+
+    private var subtitle: String {
+        switch outcome {
+        case .win:
+            return "ラインがつながった"
+        case .loss:
+            return "次の一手で取り返そう"
+        case .draw:
+            return "互角の勝負でした"
+        }
+    }
+
+    private var accent: Color {
+        switch outcome {
+        case .win:
+            return DesignSystem.colors.accentBlue
+        case .loss:
+            return DesignSystem.colors.accentPurple
+        case .draw:
+            return DesignSystem.colors.textPrimary
+        }
     }
 }
 

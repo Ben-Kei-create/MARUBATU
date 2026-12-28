@@ -30,12 +30,24 @@ struct LegalDocumentView: View {
                 .padding(.vertical, DesignSystem.spacing.md)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    Text(bodyText)
-                        .font(.app(size: 14, weight: .light))
-                        .foregroundColor(DesignSystem.colors.textSecondary)
-                        .lineSpacing(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(DesignSystem.spacing.lg)
+                    VStack(alignment: .leading, spacing: DesignSystem.spacing.lg) {
+                        Text(bodyText)
+                            .font(.app(size: 14, weight: .light))
+                            .foregroundColor(DesignSystem.colors.textSecondary)
+                            .lineSpacing(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if kind == .privacyPolicy {
+                            Link("公式プライバシーポリシーを開く", destination: AppLinks.privacy)
+                                .font(.app(size: 14, weight: .medium))
+                                .foregroundColor(DesignSystem.colors.accentBlue)
+                        }
+
+                        Link("サポートページを開く", destination: AppLinks.support)
+                            .font(.app(size: 14, weight: .medium))
+                            .foregroundColor(DesignSystem.colors.accentBlue)
+                    }
+                    .padding(DesignSystem.spacing.lg)
                 }
             }
         }
@@ -59,6 +71,9 @@ struct LegalDocumentView: View {
             アカウント登録、氏名、メールアドレス、連絡先などの入力は求めません。外部の広告SDKや分析ツールは使用しておらず、データを外部に送信しません。
 
             アプリ内購入（広告非表示）の決済は、AppleのApp Storeが処理します。
+
+            最新のプライバシーポリシー: https://www.givetex.org/apps/marubatu/privacy/
+            サポート: https://www.givetex.org/apps/marubatu/support/
             """
         case .termsOfUse:
             return """

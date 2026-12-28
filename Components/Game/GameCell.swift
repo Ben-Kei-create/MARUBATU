@@ -156,11 +156,11 @@ struct GameCell: View {
     private func handleTap() {
         guard !isFrozen else { return }
 
-        #if canImport(UIKit)
         if mark == .empty {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.tap()
+        } else {
+            Haptics.error()
         }
-        #endif
 
         action()
     }
@@ -170,12 +170,16 @@ struct GameCell: View {
         rippleScale = 0.82
         rippleOpacity = 0.9
 
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.58)) {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.54)) {
+            markScale = 1.08
+        }
+
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.72).delay(0.08)) {
             markScale = 1
         }
 
-        withAnimation(.easeOut(duration: 0.38)) {
-            rippleScale = 1.46
+        withAnimation(.easeOut(duration: 0.42)) {
+            rippleScale = 1.52
             rippleOpacity = 0
         }
     }

@@ -15,6 +15,7 @@ struct L {
     static let yourTurn = "あなたのターン"
     static let youWin = "勝利"
     static let youLose = "敗北"
+    static let draw = "引き分け"
     static let playAgain = "もう一度"
     static let backToModeSelect = "モード選択に戻る"
     static let selectSkill = "スキル選択"
